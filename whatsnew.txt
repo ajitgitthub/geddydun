@@ -1,3 +1,3 @@
-- Your backup now has its own private recovery code, so no one else can find it
-- Open Settings → Backup → Copy code and save it somewhere safe: you'll need it on a new phone
-- Each person gets their own code; the old shared one no longer works
+- Fixed: an errand you accepted could show up (and ring) twice. Any doubles already on your phone are merged into one.
+- Shared alarms: when either of you marks one done, it's done for both. The other phone stops ringing and says who finished it.
+- Snoozing a shared alarm still only changes your own phone.

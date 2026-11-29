@@ -23,6 +23,10 @@ data class TaskRequest(
     /** A shared alarm: rings for both of us once accepted. */
     val both: Boolean = false,
     val fromDone: Boolean = false,
+    /** Shared alarm: the time of the ring someone marked done, and who did. */
+    val doneFor: Long = 0L,
+    val doneByUid: String = "",
+    val doneByName: String = "",
 ) {
     /** The errand as it would sit on your phone. */
     fun toReminder(id: Long = Store.newId()) = Reminder(
@@ -139,7 +143,23 @@ object Cloud {
         }
     }
 
+    /** Requests this phone is accepting right now (so the cloud's echo doesn't save a second copy). */
+    private val accepting = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Older versions could save an accepted errand twice. Keep one of each, and drop the extra alarm. */
+    private fun mergeDuplicates() {
+        Store.reminders.value.filter { it.taskId != null }.groupBy { it.taskId }.values.filter { it.size > 1 }.forEach { same ->
+            val keep = same.sortedWith(compareBy({ it.completed }, { it.id })).first()
+            same.filter { it.id != keep.id }.forEach {
+                Scheduler.cancel(app, it.id)
+                AlarmService.resolve(app, it.id)
+                Store.deleteQuiet(it.id)
+            }
+        }
+    }
+
     private fun onSignedIn() {
+        mergeDuplicates()
         ensureProfile()
         listenPeople()
         listenInvites()
@@ -531,6 +551,9 @@ object Cloud {
         items = readItems(d.get("items")),
         both = d.getBoolean("both") == true,
         fromDone = d.getBoolean("fromDone") == true,
+        doneFor = d.getLong("doneFor") ?: 0L,
+        doneByUid = d.getString("doneByUid") ?: "",
+        doneByName = d.getString("doneByName") ?: "",
     )
 
     private fun taskLog(taskId: String, text: String) {
@@ -567,6 +590,7 @@ object Cloud {
 
     /** Accept a request, with your own reminder time and repeat. */
     fun acceptTask(req: TaskRequest, mine: Reminder, done: (String?) -> Unit) {
+        accepting += req.id
         val upd = mutableMapOf<String, Any>(
             "status" to "accepted", "toName" to myName, "updatedAt" to System.currentTimeMillis(),
         )
@@ -575,14 +599,16 @@ object Cloud {
             .addOnSuccessListener {
                 taskLog(req.id, "accepted" + if (mine.dueAt != req.remindAt || mine.repeat != req.repeat)
                     ", reminder ${fmtWhen(mine.dueAt)} · ${repeatShort(mine)}" else "")
-                val r = mine.copy(taskStatus = "accepted")
+                // Reuse the copy already on this phone, if any, so it's never saved twice.
+                val r = mine.copy(id = localTask(req.id)?.id ?: mine.id, taskStatus = "accepted")
+                accepting -= req.id
                 Store.upsertQuiet(r)
                 Scheduler.schedule(app, r)
                 requests.value = requests.value.filter { it.id != req.id }
                 listenTaskLog(req.id)
                 done(null)
             }
-            .addOnFailureListener { done("Couldn't accept: ${it.message}") }
+            .addOnFailureListener { accepting -= req.id; done("Couldn't accept: ${it.message}") }
     }
 
     fun declineTask(req: TaskRequest) {
@@ -717,6 +743,7 @@ object Cloud {
 
     /** The one OK a shared alarm needs. After this, either of us can change it freely. */
     fun acceptBoth(req: TaskRequest, done: (String?) -> Unit) {
+        accepting += req.id
         var mine = req.toReminder().copy(taskStatus = "accepted")
         if (mine.dueAt <= System.currentTimeMillis()) {
             mine = if (mine.repeat != Repeat.NONE) mine.copy(dueAt = fromLdt(Rules.firstOnOrAfter(mine, java.time.LocalDateTime.now().plusMinutes(1))))
@@ -726,12 +753,27 @@ object Cloud {
             mapOf("status" to "accepted", "toName" to myName, "updatedAt" to System.currentTimeMillis()),
         ).addOnSuccessListener {
             taskLog(req.id, "accepted the shared alarm")
+            mine = mine.copy(id = localTask(req.id)?.id ?: mine.id)
+            accepting -= req.id
             Store.upsertQuiet(mine)
             Scheduler.schedule(app, mine)
             requests.value = requests.value.filter { it.id != req.id }
             listenTaskLog(req.id)
             done(null)
-        }.addOnFailureListener { done("Couldn't accept: ${it.message}") }
+        }.addOnFailureListener { accepting -= req.id; done("Couldn't accept: ${it.message}") }
+    }
+
+    /** Shared alarm: I marked this ring done, so it's done for both of us. [r] is before it moved on. */
+    fun bothDone(r: Reminder) {
+        val id = r.taskId ?: return
+        if (uid.isBlank()) return
+        tasks().document(id).update(
+            mapOf(
+                "doneFor" to r.dueAt, "doneByUid" to uid, "doneByName" to myName,
+                "lastDoneAt" to System.currentTimeMillis(), "updatedAt" to System.currentTimeMillis(),
+            ),
+        )
+        taskLog(id, "did it for both of us")
     }
 
     /** Take the other person's edits to a shared alarm. My own snoozes stay unless the time itself changed. */
@@ -749,9 +791,21 @@ object Cloud {
             r = if (r.repeat != Repeat.NONE) r.copy(dueAt = fromLdt(Rules.firstOnOrAfter(r, java.time.LocalDateTime.now().plusMinutes(1))))
             else r.copy(completed = true)
         }
+        // They marked this ring (or a later one) done: it's done here too.
+        val finished = !timeChanged && req.doneFor > 0 && req.doneByUid.isNotBlank() && req.doneByUid != uid &&
+            local.taskStatus == "accepted" && !r.completed && r.dueAt <= req.doneFor
+        if (finished) r = Scheduler.advance(r)
         if (r != local) {
             Store.upsertQuiet(r)
             Scheduler.schedule(app, r)
+            if (finished) {
+                AlarmService.resolve(app, local.id)
+                Notifs.note(
+                    app, "task_" + req.id, "${req.doneByName.ifBlank { person }} finished ${r.title}",
+                    if (r.completed) "Done for both of you" else "Done for both of you · next ${fmtWhen(r.dueAt)}",
+                    "task:" + req.id,
+                )
+            }
             if (timeChanged && local.taskStatus == "accepted") Notifs.note(
                 app, "task_" + req.id, "$person moved ${r.title}",
                 "Shared alarm now rings ${fmtWhen(r.dueAt)}", "task:" + req.id,
@@ -1026,6 +1080,8 @@ object Cloud {
                         continue
                     }
                     if (status != "accepted") continue
+                    // My own Accept, echoed back before it finished saving: acceptTask saves it.
+                    if (d.id in accepting) continue
                     // They accepted the changes I asked for while reviewing: it's on, with my reminder.
                     trackProposal(d, null, req)
                     val mine = req.toReminder().copy(taskStatus = "accepted")

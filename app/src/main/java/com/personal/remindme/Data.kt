@@ -99,7 +99,7 @@ data class Reminder(
     val isSharedMember: Boolean get() = sharedId != null && !sharedOwner
     val assignedByMe: Boolean get() = taskId != null && taskRole == "from" && !taskBoth
     val assignedToMe: Boolean get() = taskId != null && taskRole == "to" && !taskBoth
-    /** Rings for both of us; each phone snoozes and finishes it on its own. */
+    /** Rings for both of us; each phone snoozes on its own, and done by either is done for both. */
     val isBoth: Boolean get() = taskId != null && taskBoth
     /** "Alex + Sam", my name first. */
     val bothNames: String get() = Store.userName.ifBlank { "Me" } + " + " + taskPerson

@@ -3254,7 +3254,7 @@ fun BothReview(req: TaskRequest, onClose: () -> Unit) {
             Text(req.items.filter { !it.done }.joinToString(", ") { it.name }.ifBlank { "Everything got" }, color = TextC, fontSize = 14.sp)
         }
         Text(
-            "It rings on both phones. Snoozing or finishing it only changes yours. After you accept, either of you can change the title, time or repeat without asking again.",
+            "It rings on both phones. Snoozing only changes yours. Done by either of you finishes it for both. After you accept, either of you can change the title, time or repeat without asking again.",
             color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 14.dp),
         )
         error?.let { Text(it, color = Red, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp)) }

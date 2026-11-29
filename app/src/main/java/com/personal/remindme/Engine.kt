@@ -129,6 +129,7 @@ object Actions {
         AlarmService.resolve(ctx, id)
         Scheduler.schedule(ctx, updated)
         if (act == Act.DONE && r.assignedToMe) Cloud.taskDone(updated)
+        if (act == Act.DONE && r.isBoth && r.taskStatus == "accepted") Cloud.bothDone(r)
     }
 }
 
