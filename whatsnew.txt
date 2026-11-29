@@ -1,3 +1,2 @@
-- Fixed: an errand you accepted could show up (and ring) twice. Any doubles already on your phone are merged into one.
-- Shared alarms: when either of you marks one done, it's done for both. The other phone stops ringing and says who finished it.
-- Snoozing a shared alarm still only changes your own phone.
+- Lists: a new "Due" line under the add bar suggests things you buy regularly once they're probably due again (like milk every 3 days). Tap one to add it. It learns from what you tick, so keep ticking items as you buy them.
+- Alarms: new switch "Ask if I really did it". 2 hours after you tap Done, Geddydun asks Yes, done / Not yet. Not yet brings it back at the same time tomorrow.

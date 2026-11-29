@@ -71,6 +71,7 @@ object Scheduler {
     fun rescheduleAll(ctx: Context) {
         Store.reminders.value.forEach { schedule(ctx, it) }
         scheduleDigest(ctx)
+        FollowUp.rescheduleAll(ctx)
     }
 
     /** Moves a reminder to its next cycle (or marks a one-time one complete). */
@@ -128,6 +129,7 @@ object Actions {
         }
         AlarmService.resolve(ctx, id)
         Scheduler.schedule(ctx, updated)
+        if (act == Act.DONE) FollowUp.onDone(ctx, r)
         if (act == Act.DONE && r.assignedToMe) Cloud.taskDone(updated)
         if (act == Act.DONE && r.isBoth && r.taskStatus == "accepted") Cloud.bothDone(r)
     }

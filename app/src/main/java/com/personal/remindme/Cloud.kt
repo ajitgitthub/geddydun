@@ -469,7 +469,9 @@ object Cloud {
                 lines += "removed ${o.name}"
             }
         }
-        val logLines = if (lines.size > 3) listOf("updated ${lines.size} items") else lines
+        // Ticks always get their own line: "Due again" learns from them. Other changes are summed up.
+        val (gots, rest) = lines.partition { it.startsWith("got ") }
+        val logLines = gots + if (rest.size > 3) listOf("updated ${rest.size} items") else rest
         logLines.forEach { batch.set(list.collection("log").document(), logMap(it)); writes++ }
         if (writes > 0) batch.commit()
     }

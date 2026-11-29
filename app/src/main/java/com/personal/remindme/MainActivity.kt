@@ -1581,7 +1581,7 @@ fun ViewScreen(id: Long, onEdit: () -> Unit, onClose: () -> Unit, onAddPerson: (
 
         when (r.type) {
             Type.ERRAND -> {
-                ItemsEditor(items, r.title, showLabel = false) {
+                ItemsEditor(items, r.title, showLabel = false, list = r) {
                     Store.get(id)?.let { Store.upsert(it.copy(items = items.toList())) }
                 }
                 if (r.assignedByMe) {
@@ -1973,6 +1973,7 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
     var repeat by remember { mutableStateOf(seed?.repeat ?: Repeat.MONTHLY) }
     var everyDays by remember { mutableStateOf((seed?.everyDays ?: 2).toString()) }
     var fromDone by remember { mutableStateOf(seed?.fromDone ?: false) }
+    var askAfter by remember { mutableStateOf(existing?.askAfter ?: false) }
     var nth by remember { mutableIntStateOf(seed?.takeIf { it.repeat == Repeat.NTH_WEEKDAY }?.nth ?: minOf(4, (initDt.dayOfMonth - 1) / 7 + 1)) }
     var weekday by remember {
         mutableIntStateOf(seed?.takeIf { it.repeat == Repeat.NTH_WEEKDAY || it.repeat == Repeat.EVERY_N_WEEKS }?.weekday ?: initDt.dayOfWeek.value)
@@ -2056,6 +2057,7 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
         var r = base.copy(
             type = type, title = title.trim(), notes = notes.trim(),
             items = if (type == Type.ERRAND) items.toList() else emptyList(),
+            askAfter = askAfter && type != Type.CHECK && !assigning,
         )
         if (type != Type.CHECK && accepted) {
             // They set their own reminder now; keep it as it is.
@@ -2298,6 +2300,13 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
                 nth, { nth = it }, weekday, { weekday = it }, weekMask, { weekMask = it; error = null },
                 fromDone = fromDone, setFromDone = if (review) null else ({ fromDone = it }),
             )
+            if (!assigning && !review) {
+                Caps("After Done")
+                SwitchRow(
+                    "Ask if I really did it", "2 hours after Done. Not yet = same time tomorrow.",
+                    askAfter,
+                ) { askAfter = it }
+            }
         }
 
         if (assigning && !accepted) {
@@ -2307,7 +2316,7 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
             )
         }
 
-        if (type == Type.ERRAND) ItemsEditor(items, title.ifBlank { "List" }, showLabel = true, optional = true) { persistItems() }
+        if (type == Type.ERRAND) ItemsEditor(items, title.ifBlank { "List" }, showLabel = true, optional = true, list = current) { persistItems() }
 
         if (type == Type.CHECK) {
             Caps("Due date (optional)")
@@ -2488,6 +2497,28 @@ fun RepeatPicker(
                 ),
             )
         }
+    }
+}
+
+/** A card with a label, a small line under it, and a switch. */
+@Composable
+fun SwitchRow(label: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardBg)
+            .clickable { onChange(!checked) }.padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = TextC, fontSize = 15.sp)
+            Text(sub, color = Muted, fontSize = 12.sp)
+        }
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = OnAccent, checkedTrackColor = Blue,
+                uncheckedThumbColor = Muted, uncheckedTrackColor = CardBg, uncheckedBorderColor = Line,
+            ),
+        )
     }
 }
 
@@ -2835,8 +2866,39 @@ fun PermRow(label: String, granted: Boolean, onClick: () -> Unit) {
 
 // ---------- list editor (used in view and edit) ----------
 
+/** One line under the add bar: items bought regularly that are probably due again. Tap adds one. */
 @Composable
-fun ItemsEditor(items: SnapshotStateList<Item>, title: String, showLabel: Boolean, optional: Boolean = false, onChange: () -> Unit) {
+fun DueStrip(list: Reminder, onList: List<String>, add: (String) -> Unit) {
+    val fetched by DueAgain.updates.collectAsState()
+    val logs by Cloud.logs.collectAsState()
+    val events by Store.events.collectAsState()
+    val due = remember(list.sharedId, list.title, onList, fetched, logs, events) { DueAgain.forList(list, onList) }
+    if (due.isEmpty()) return
+    LazyRow(
+        Modifier.padding(top = 10.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item { Text("Due", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(end = 2.dp)) }
+        items(due, key = { it.name }) { d ->
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0xFF3A3A3E), RoundedCornerShape(50))
+                    .clickable { add(d.name) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(Icons.Outlined.Add, "Add ${d.name}", tint = Blue, modifier = Modifier.size(13.dp))
+                Text(d.name, color = TextC, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun ItemsEditor(
+    items: SnapshotStateList<Item>, title: String, showLabel: Boolean, optional: Boolean = false,
+    list: Reminder? = null, onChange: () -> Unit,
+) {
     var newItem by remember { mutableStateOf("") }
     var editing by remember { mutableIntStateOf(-1) }
     var editText by remember { mutableStateOf("") }
@@ -2890,6 +2952,7 @@ fun ItemsEditor(items: SnapshotStateList<Item>, title: String, showLabel: Boolea
             suggestions.forEach { name -> Pill(name, true) { add(name) } }
         }
     }
+    if (newItem.isBlank() && list != null) DueStrip(list, items.filter { !it.done }.map { it.name }) { add(it) }
     Spacer(Modifier.height(8.dp))
 
     val pending = items.withIndex().filter { !it.value.done }

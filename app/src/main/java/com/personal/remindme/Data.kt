@@ -95,6 +95,7 @@ data class Reminder(
     val dueBy: Long = 0L,              // assigned errands: due date as epoch day, 0 = none
     val taskBoth: Boolean = false,     // a shared alarm that rings on both phones
     val taskBaseAt: Long = 0L,         // shared alarm: the agreed time, before my own snoozes
+    val askAfter: Boolean = false,     // 2 hours after Done, ask if it was really done
 ) {
     val isSharedMember: Boolean get() = sharedId != null && !sharedOwner
     val assignedByMe: Boolean get() = taskId != null && taskRole == "from" && !taskBoth
@@ -430,6 +431,7 @@ object Store {
         put("dueBy", r.dueBy)
         put("taskBoth", r.taskBoth)
         put("taskBaseAt", r.taskBaseAt)
+        put("askAfter", r.askAfter)
         put("items", items)
         val hist = JSONArray()
         r.history.forEach { hist.put(JSONObject().put("due", it.dueAt).put("paid", it.paidAt)) }
@@ -471,6 +473,7 @@ object Store {
             dueBy = o.optLong("dueBy"),
             taskBoth = o.optBoolean("taskBoth"),
             taskBaseAt = o.optLong("taskBaseAt"),
+            askAfter = o.optBoolean("askAfter"),
             items = (0 until items.length()).map {
                 val j = items.getJSONObject(it)
                 Item(

@@ -60,6 +60,7 @@
 
         <receiver android:name=".AlarmReceiver" android:exported="false" />
         <receiver android:name=".DigestReceiver" android:exported="false" />
+        <receiver android:name=".FollowUpReceiver" android:exported="false" />
         <receiver android:name=".TodayWidget" android:exported="false" android:label="Geddydun today">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
