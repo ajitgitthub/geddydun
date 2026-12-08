@@ -74,6 +74,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -475,10 +476,12 @@ fun UpdateDialog() {
 
 @Composable
 fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
+    // Two pills, same height; five equal slots (3 tabs + 2 actions) so every icon is evenly spaced.
     Row(
-        modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val tabs = listOf(
             Triple(Screen.Today, TimelineIcon, "Today"),
@@ -493,7 +496,7 @@ fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
         )
         val density = LocalDensity.current
         Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(30.dp)).background(DockBg).padding(5.dp)
+            Modifier.weight(3f).fillMaxHeight().clip(RoundedCornerShape(30.dp)).background(DockBg).padding(5.dp)
                 .onSizeChanged { rowWidth = it.width },
         ) {
             val itemPx = rowWidth / tabs.size
@@ -522,19 +525,22 @@ fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
         }
         // Actions: ask Gemini, add.
         Row(
-            Modifier.clip(RoundedCornerShape(30.dp)).background(DockBg).padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(30.dp)).background(DockBg).padding(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(46.dp).clip(CircleShape).background(BlueBg).clickable { Assistant.open.value = true },
-                contentAlignment = Alignment.Center,
-            ) { Icon(SparkleIcon, "Ask Gemini", tint = Blue, modifier = Modifier.size(22.dp)) }
-            Box(
-                Modifier.size(46.dp).clip(CircleShape).background(Blue)
-                    .clickable { go(if (current == Screen.Notes) Screen.NoteEdit(null) else Screen.Edit(null)) },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Outlined.Add, if (current == Screen.Notes) "Add note" else "Add reminder", tint = OnAccent) }
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(BlueBg).clickable { Assistant.open.value = true },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(SparkleIcon, "Ask Gemini", tint = Blue, modifier = Modifier.size(22.dp)) }
+            }
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(Blue)
+                        .clickable { go(if (current == Screen.Notes) Screen.NoteEdit(null) else Screen.Edit(null)) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Outlined.Add, if (current == Screen.Notes) "Add note" else "Add reminder", tint = OnAccent) }
+            }
         }
     }
 }

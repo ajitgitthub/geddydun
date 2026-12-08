@@ -1,5 +1,2 @@
-- Notes: record voice notes (up to 3 minutes each). On shared notes you both can play them; on private notes they stay on your phone.
-- English voice notes are written down for you and show up in search. It's already set up, nothing to do.
-- A voice-only note is saved as "Voice note · date" if you don't give it a title.
-- New Gemini button on the dock: say or type "alarm at 7pm to check bills" or "add milk to shopping", check the card, tap Add.
-- New look: the dock is split in two, the bell sits in the middle at the top, and Settings is a button at the top right.
+- The dock's buttons are now evenly spaced, and both halves are the same height.
+- If the Gemini button can't get through, it now tells you why instead of a general message, and tries a second Gemini model first.

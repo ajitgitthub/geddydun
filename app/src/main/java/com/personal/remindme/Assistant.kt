@@ -85,7 +85,10 @@ object AssistantDraft {
  */
 object Assistant {
     val open = MutableStateFlow(false)
-    private const val MODEL = "gemini-3.1-flash-lite"
+    private val MODELS = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+
+    /** Why the last call failed, in plain words (shown to the user). */
+    @Volatile var lastError: String = ""
 
     /** What the assistant understood. [ask] = it needs one more thing (a question to show). */
     data class Draft(
@@ -128,8 +131,8 @@ Use kind items only for adding things to an existing list. Never invent a time t
         val body = JSONObject().put(
             "contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt(text))))),
         ).put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json"))
-        for (attempt in 0..1) {
-            val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
+        for (model in MODELS) for (attempt in 0..1) {
+            val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 .openConnection() as java.net.HttpURLConnection
             c.requestMethod = "POST"
             c.connectTimeout = 15_000
@@ -137,15 +140,27 @@ Use kind items only for adding things to an existing list. Never invent a time t
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("x-goog-api-key", key)
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = c.responseCode
+            val code = try {
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                c.responseCode
+            } catch (e: Exception) {
+                lastError = "No connection to Gemini (${e.javaClass.simpleName}). Check the internet and try again."
+                return null
+            }
             if (code == 503 && attempt == 0) {
                 Thread.sleep(5_000); continue
             }
-            if (code != 200) return null
+            if (code != 200) {
+                val msg = runCatching {
+                    JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message")
+                }.getOrNull().orEmpty().take(160)
+                lastError = "Gemini said no ($code). $msg".trim()
+                break // try the next model
+            }
             val out = JSONObject(c.inputStream.bufferedReader().readText())
-            val txt = out.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-                .getJSONArray("parts").getJSONObject(0).getString("text")
+            val parts = out.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+            val txt = (0 until parts.length()).map { parts.getJSONObject(it) }
+                .filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
             return JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
         }
         return null
@@ -209,7 +224,10 @@ Use kind items only for adding things to an existing list. Never invent a time t
         val key = Transcriber.key(ctx)
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         Thread {
-            val d = runCatching { gemini(key, heard)?.let { draftOf(heard, it) } }.getOrNull()
+            lastError = ""
+            val d = runCatching { gemini(key, heard)?.let { draftOf(heard, it) } }
+                .onFailure { lastError = "Couldn't read Gemini's answer (${it.javaClass.simpleName}: ${it.message?.take(80)})" }
+                .getOrNull()
             main.post { done(d) }
         }.start()
     }
@@ -269,7 +287,7 @@ fun AssistantSheet(open: (Screen) -> Unit) {
         stage = Stage.THINKING
         Assistant.understand(ctx, t) { d ->
             when {
-                d == null -> { note = "Couldn't reach Gemini. Check the internet and try again."; stage = Stage.IDLE }
+                d == null -> { note = Assistant.lastError.ifBlank { "Couldn't reach Gemini. Check the internet and try again." }; stage = Stage.IDLE }
                 d.ask != null || d.needTime -> { draft = d; stage = Stage.ASK }
                 else -> { draft = d; stage = Stage.CONFIRM }
             }
