@@ -141,6 +141,14 @@ service cloud.firestore {
         && request.resource.data.members == resource.data.members
         && request.resource.data.ownerUid == resource.data.ownerUid;
       allow delete: if signedIn() && me() in resource.data.members;
+
+      // Voice clips of a shared note: only the note's people.
+      match /clips/{clipId} {
+        function inNote() {
+          return me() in get(/databases/$(database)/documents/notes/$(id)).data.members;
+        }
+        allow read, create, update, delete: if signedIn() && inNote();
+      }
     }
 
     // App feedback we both log. seen = the people who can read it (the writer and their connections).

@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ import java.util.UUID
 data class Note(
     val id: String, val title: String, val text: String, val shared: Boolean,
     val updatedAt: Long, val byName: String = "", val ownerUid: String = "",
+    val clips: List<Clip> = emptyList(),
 )
 
 /**
@@ -89,11 +91,13 @@ object Notes {
     val pinned = MutableStateFlow<Set<String>>(emptySet())
 
     private lateinit var file: File
+    private lateinit var app: Context
     private lateinit var prefs: SharedPreferences
     private val db by lazy { FirebaseFirestore.getInstance() }
     private var reg: ListenerRegistration? = null
 
     fun init(ctx: Context) {
+        app = ctx.applicationContext
         file = File(ctx.filesDir, "notes.json")
         prefs = ctx.getSharedPreferences("notes", Context.MODE_PRIVATE)
         mine.value = load()
@@ -110,6 +114,7 @@ object Notes {
                     id = d.id, title = d.getString("title") ?: "", text = d.getString("text") ?: "", shared = true,
                     updatedAt = d.getLong("updatedAt") ?: 0L, byName = d.getString("updatedBy") ?: "",
                     ownerUid = d.getString("ownerUid") ?: "",
+                    clips = VoiceClips.fromMaps(d.get("clips")),
                 )
             } ?: return@addSnapshotListener
         }
@@ -123,33 +128,65 @@ object Notes {
     fun save(n: Note): String? {
         val now = System.currentTimeMillis()
         val me = Cloud.uid
-        val wasShared = shared.value.any { it.id == n.id }
+        val oldShared = shared.value.find { it.id == n.id }
+        val oldMine = mine.value.find { it.id == n.id }
         if (n.shared) {
             if (me.isBlank()) return "Not connected yet. Check your internet and try again."
             val doc = db.collection("notes").document(n.id)
-            if (wasShared) {
-                doc.update(mapOf("title" to n.title, "text" to n.text, "updatedAt" to now, "updatedBy" to Store.userName))
+            if (oldShared != null) {
+                doc.update(
+                    mapOf(
+                        "title" to n.title, "text" to n.text, "updatedAt" to now, "updatedBy" to Store.userName,
+                        "clips" to VoiceClips.toMaps(n.clips),
+                    ),
+                )
+                VoiceClips.syncShared(app, n.id, oldShared.clips, n.clips)
             } else {
+                // The note goes up first, so the rules can check who's in it before its clips are written.
                 doc.set(
                     mapOf(
                         "title" to n.title, "text" to n.text, "ownerUid" to me, "updatedAt" to now,
                         "updatedBy" to Store.userName,
                         "members" to (listOf(me) + Cloud.people.value.map { it.uid }).distinct(),
+                        "clips" to VoiceClips.toMaps(n.clips),
                     ),
-                )
+                ).addOnSuccessListener { VoiceClips.syncShared(app, n.id, emptyList(), n.clips) }
                 writeMine(mine.value.filter { it.id != n.id })
             }
         } else {
-            if (wasShared) db.collection("notes").document(n.id).delete()
-            writeMine(mine.value.filter { it.id != n.id } + n.copy(updatedAt = now, byName = Store.userName))
+            // Made private: keep the clips whose sound is on this phone; cloud copies go.
+            val kept = n.clips.filter { VoiceClips.file(app, it.id).exists() }
+            if (oldShared != null) {
+                VoiceClips.dropShared(n.id, oldShared.clips)
+                db.collection("notes").document(n.id).delete()
+            }
+            VoiceClips.dropLocal(app, (oldMine?.clips ?: emptyList()).filter { o -> kept.none { it.id == o.id } })
+            writeMine(mine.value.filter { it.id != n.id } + n.copy(updatedAt = now, byName = Store.userName, clips = kept))
         }
         Backup.changed()
         return null
     }
 
+    /** A transcript arrived for a clip of a note that's already saved. */
+    fun setClipText(noteId: String, clipId: String, text: String) {
+        shared.value.find { it.id == noteId }?.let { n ->
+            if (n.clips.none { it.id == clipId }) return
+            val clips = n.clips.map { if (it.id == clipId) it.copy(text = text) else it }
+            db.collection("notes").document(noteId).update("clips", VoiceClips.toMaps(clips))
+            return
+        }
+        mine.value.find { it.id == noteId }?.let { n ->
+            if (n.clips.none { it.id == clipId }) return
+            writeMine(mine.value.map { if (it.id == noteId) n.copy(clips = n.clips.map { c -> if (c.id == clipId) c.copy(text = text) else c }) else it })
+        }
+    }
+
     fun delete(n: Note) {
-        if (n.shared) db.collection("notes").document(n.id).delete()
-        else writeMine(mine.value.filter { it.id != n.id })
+        if (n.shared) {
+            VoiceClips.dropShared(n.id, n.clips)
+            db.collection("notes").document(n.id).delete()
+        } else writeMine(mine.value.filter { it.id != n.id })
+        VoiceClips.dropLocal(app, n.clips)
         setPinned(n.id, false)
         Backup.changed()
     }
@@ -170,10 +207,12 @@ object Notes {
 
     private fun toJson(n: Note) = JSONObject().put("id", n.id).put("title", n.title).put("text", n.text)
         .put("shared", n.shared).put("updatedAt", n.updatedAt).put("byName", n.byName)
+        .put("clips", VoiceClips.toJson(n.clips))
 
     private fun fromJson(o: JSONObject) = Note(
         id = o.getString("id"), title = o.optString("title"), text = o.optString("text"),
         shared = o.optBoolean("shared"), updatedAt = o.optLong("updatedAt"), byName = o.optString("byName"),
+        clips = VoiceClips.fromJson(o.optJSONArray("clips")),
     )
 
     private fun load(): List<Note> = try {
@@ -197,7 +236,10 @@ object Notes {
         if (json.isBlank()) return
         val o = JSONObject(json)
         val a = o.optJSONArray("notes") ?: JSONArray()
-        writeMine((0 until a.length()).map { fromJson(a.getJSONObject(it)).copy(shared = false) })
+        // Voice sound isn't in the backup: keep clips whose sound is on this phone (transcripts stay readable).
+        writeMine((0 until a.length()).map { j ->
+            fromJson(a.getJSONObject(j)).let { n -> n.copy(shared = false, clips = n.clips.filter { VoiceClips.file(app, it.id).exists() || it.text.isNotBlank() }) }
+        })
         val p = o.optJSONArray("pinned") ?: JSONArray()
         pinned.value = (0 until p.length()).map { p.getString(it) }.toSet()
         prefs.edit().putStringSet("pinned", pinned.value).apply()
@@ -323,7 +365,16 @@ private fun NoteCard(n: Note, pinned: Boolean, onClick: () -> Unit) {
         if (n.text.isNotBlank()) Text(
             tinted(n.text.trim()), color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp),
-        )
+        ) else n.clips.firstOrNull { it.text.isNotBlank() }?.let {
+            Text("\u201C${it.text}\u201D", color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (n.clips.isNotEmpty()) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(MicIcon, null, tint = BlueText, modifier = Modifier.size(14.dp))
+            Text(
+                if (n.clips.size == 1) " ${durText(n.clips[0].dur)} voice note" else " ${n.clips.size} voice notes",
+                color = BlueText, fontSize = 12.sp,
+            )
+        }
         WhoTag(n.shared)
     }
 }
@@ -361,6 +412,12 @@ fun NoteViewScreen(id: String, onEdit: () -> Unit, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
             )
         }
+        if (n.clips.isNotEmpty()) {
+            Column(Modifier.padding(top = 14.dp)) {
+                n.clips.forEach { c -> ClipRow(n.id, n.shared, c, showBy = n.shared) }
+            }
+            DisposableEffect(Unit) { onDispose { Player.stop() } }
+        }
         if (n.text.isNotBlank()) {
             SoftButton("Copy note", CardBg, BlueText, Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 30.dp), height = 48) {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -385,21 +442,25 @@ fun NoteEditScreen(id: String?, onClose: () -> Unit, onSaved: (String) -> Unit) 
     // New notes are shared by default when there's someone to share with.
     var shared by rememberSaveable { mutableStateOf(existing?.shared ?: people.isNotEmpty()) }
     var pin by rememberSaveable { mutableStateOf(noteId in pins) }
+    var clips by remember { mutableStateOf(existing?.clips ?: emptyList()) }
+    var saved by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val me = Store.userName.ifBlank { "Me" }
 
     fun save() {
-        if (title.isBlank() && text.isBlank()) {
-            error = "Write something first"; return
+        if (title.isBlank() && text.isBlank() && clips.isEmpty()) {
+            error = "Write or record something first"; return
         }
+        val t = title.trim().ifBlank { if (text.isBlank()) "Voice note · ${fmtDate(java.time.LocalDate.now())}" else "" }
         val err = Notes.save(
-            Note(noteId, title.trim(), text.trim(), shared, System.currentTimeMillis(), ownerUid = existing?.ownerUid ?: Cloud.uid),
+            Note(noteId, t, text.trim(), shared, System.currentTimeMillis(), ownerUid = existing?.ownerUid ?: Cloud.uid, clips = clips),
         )
         if (err != null) {
             error = err; return
         }
         Notes.setPinned(noteId, pin)
+        saved = true
         onSaved(noteId)
     }
 
@@ -433,6 +494,13 @@ fun NoteEditScreen(id: String?, onClose: () -> Unit, onSaved: (String) -> Unit) 
             placeholder = { Text("Links, numbers, anything to keep") },
         )
         error?.let { Text(it, color = Red, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+        VoiceSection(noteId, shared, clips) { clips = it; error = null }
+        // Closed without saving: recordings made here are thrown away.
+        DisposableEffect(Unit) {
+            onDispose {
+                if (!saved) VoiceClips.dropLocal(ctx, clips.filter { c -> existing?.clips?.none { it.id == c.id } != false })
+            }
+        }
         Caps("Who can see it")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Only $me", !shared, Icons.Outlined.Lock) { shared = false }
@@ -479,4 +547,6 @@ fun NoteEditScreen(id: String?, onClose: () -> Unit, onSaved: (String) -> Unit) 
 /** Search: notes whose title or text contain the query. */
 fun searchNotes(query: String): List<Note> =
     if (query.isBlank()) emptyList()
-    else (Notes.shared.value + Notes.mine.value).filter { it.title.contains(query, true) || it.text.contains(query, true) }
+    else (Notes.shared.value + Notes.mine.value).filter {
+        it.title.contains(query, true) || it.text.contains(query, true) || it.clips.any { c -> c.text.contains(query, true) }
+    }

@@ -1,2 +1,3 @@
-- Lists: a new "Due" line under the add bar suggests things you buy regularly once they're probably due again (like milk every 3 days). Tap one to add it. It learns from what you tick, so keep ticking items as you buy them.
-- Alarms: new switch "Ask if I really did it". 2 hours after you tap Done, Geddydun asks Yes, done / Not yet. Not yet brings it back at the same time tomorrow.
+- Notes: record voice notes (up to 3 minutes each). On shared notes you both can play them; on private notes they stay on your phone.
+- English voice notes can be written down for you, and found in search. Turn it on in Settings → Voice transcripts by pasting a free Google key (it stays on your phone only).
+- A voice-only note is saved as "Voice note · date" if you don't give it a title.

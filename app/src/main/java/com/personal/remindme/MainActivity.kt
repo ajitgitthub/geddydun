@@ -2650,6 +2650,8 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
     var digestTime by remember { mutableStateOf(LocalTime.of(Store.digestHour, Store.digestMinute)) }
     var name by remember { mutableStateOf(Store.userName) }
     var editingName by remember { mutableStateOf(false) }
+    var editingKey by remember { mutableStateOf(false) }
+    var hasKey by remember { mutableStateOf(Transcriber.key(ctx).isNotBlank()) }
     val bills = all.filter { it.type == Type.BILL && !it.isTest }
 
     Column(
@@ -2749,6 +2751,10 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
 
         Caps("App")
         SetRow("Feedback", sub = "What you've both logged", chevron = true, onClick = { open(Screen.Feedback) })
+        SetRow(
+            "Voice transcripts", sub = "English voice notes written down by Gemini",
+            value = if (hasKey) "On" else "Add key", chevron = true, onClick = { editingKey = true },
+        )
         var checking by remember { mutableStateOf(false) }
         SetRow(
             "Check for updates", sub = "Version ${Updater.currentName(ctx)}",
@@ -2761,6 +2767,46 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
                         if (!found) Toast.makeText(ctx, "You're on the latest version", Toast.LENGTH_SHORT).show()
                     }
                 }
+            },
+        )
+    }
+
+    if (editingKey) {
+        var draft by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { editingKey = false },
+            containerColor = SheetBg,
+            title = { Text("Google key") },
+            text = {
+                Column {
+                    Text(
+                        "Make a free key at aistudio.google.com/apikey and paste it here. It stays on this phone only: not in the backup, not shared.",
+                        color = Muted, fontSize = 13.sp,
+                    )
+                    OutlinedTextField(
+                        value = draft, onValueChange = { draft = it.trim() }, singleLine = true,
+                        shape = FieldShape, colors = fieldColors(),
+                        placeholder = { Text(if (hasKey) "Key saved · paste a new one" else "Paste key") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (draft.isNotBlank()) {
+                        Transcriber.setKey(ctx, draft); hasKey = true
+                    }
+                    editingKey = false
+                }) { Text("Save", color = Blue) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    if (hasKey) {
+                        Transcriber.setKey(ctx, ""); hasKey = false
+                    }
+                    editingKey = false
+                }) { Text(if (hasKey) "Remove key" else "Cancel", color = Muted) }
             },
         )
     }
