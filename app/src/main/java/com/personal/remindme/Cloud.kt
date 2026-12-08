@@ -160,6 +160,7 @@ object Cloud {
 
     private fun onSignedIn() {
         mergeDuplicates()
+        Transcriber.listenCloud(app, uid)
         ensureProfile()
         listenPeople()
         listenInvites()

@@ -202,7 +202,7 @@ sealed interface Screen {
     data class Review(val taskId: String? = null, val localId: Long? = null) : Screen
 }
 
-val Screen.isTab: Boolean get() = this == Screen.Today || this == Screen.Lists || this == Screen.Notes || this == Screen.Settings
+val Screen.isTab: Boolean get() = this == Screen.Today || this == Screen.Lists || this == Screen.Notes
 
 class MainActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
@@ -302,7 +302,8 @@ fun AppRoot(state: MutableState<Screen>, tick: Int) {
     var screen by state
     var lastTab by remember { mutableStateOf<Screen>(Screen.Today) }
     val current = screen
-    SideEffect { if (current.isTab) lastTab = current }
+    // Settings opens from Today's top row now; screens opened from it come back to it.
+    SideEffect { if (current.isTab || current == Screen.Settings) lastTab = current }
     // How many reminders there were when something was shared in, to tell if it got saved.
     val shareStart = remember(current) { if (current is Screen.Edit && current.shareTitle != null) Store.reminders.value.size else -1 }
     val back: () -> Unit = {
@@ -316,7 +317,7 @@ fun AppRoot(state: MutableState<Screen>, tick: Int) {
             }
             act.finish()
         } else {
-            screen = if (screen.isTab) Screen.Today else lastTab
+            screen = if (screen.isTab || screen == Screen.Settings) Screen.Today else lastTab
         }
     }
     BackHandler(enabled = current != Screen.Today && current != Screen.Name) { back() }
@@ -352,7 +353,7 @@ fun AppRoot(state: MutableState<Screen>, tick: Int) {
                         is Screen.NoteEdit -> NoteEditScreen(scr.id, onClose = {
                             screen = if (scr.id != null && com.personal.remindme.Notes.get(scr.id) != null) Screen.NoteView(scr.id) else Screen.Notes
                         }) { screen = Screen.NoteView(it) }
-                        Screen.Settings -> SettingsScreen(tick) { screen = it }
+                        Screen.Settings -> SettingsScreen(tick, onClose = back) { screen = it }
                         is Screen.View -> ViewScreen(
                             scr.id, onEdit = { screen = Screen.Edit(scr.id) }, onClose = back,
                             onAddPerson = { screen = Screen.AddPerson },
@@ -395,6 +396,7 @@ fun AppRoot(state: MutableState<Screen>, tick: Int) {
             }
         }
         if (current.isTab) Dock(current, Modifier.align(Alignment.BottomCenter)) { screen = it }
+        AssistantSheet { screen = it }
     }
     val feedbackOpen by FeedbackBox.sheet.collectAsState()
     if (feedbackOpen) FeedbackSheet(
@@ -482,7 +484,6 @@ fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
             Triple(Screen.Today, TimelineIcon, "Today"),
             Triple(Screen.Lists, ChecklistIcon, "Lists"),
             Triple(Screen.Notes, NotesIcon, "Notes"),
-            Triple(Screen.Settings, Icons.Outlined.Settings, "Settings"),
         )
         val index = tabs.indexOfFirst { it.first == current }.coerceAtLeast(0)
         var rowWidth by remember { mutableIntStateOf(0) }
@@ -519,12 +520,22 @@ fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
                 }
             }
         }
-        Box(
-            Modifier.size(56.dp).clip(CircleShape).background(DockBg)
-                .border(1.dp, Color(0xFF2E2E33), CircleShape)
-                .clickable { go(if (current == Screen.Notes) Screen.NoteEdit(null) else Screen.Edit(null)) },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Outlined.Add, if (current == Screen.Notes) "Add note" else "Add reminder", tint = TextC) }
+        // Actions: ask Gemini, add.
+        Row(
+            Modifier.clip(RoundedCornerShape(30.dp)).background(DockBg).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(46.dp).clip(CircleShape).background(BlueBg).clickable { Assistant.open.value = true },
+                contentAlignment = Alignment.Center,
+            ) { Icon(SparkleIcon, "Ask Gemini", tint = Blue, modifier = Modifier.size(22.dp)) }
+            Box(
+                Modifier.size(46.dp).clip(CircleShape).background(Blue)
+                    .clickable { go(if (current == Screen.Notes) Screen.NoteEdit(null) else Screen.Edit(null)) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Add, if (current == Screen.Notes) "Add note" else "Add reminder", tint = OnAccent) }
+        }
     }
 }
 
@@ -892,10 +903,9 @@ fun TodayScreen(tick: Int, open: (Screen) -> Unit) {
                         .background(CardBg).clickable { open(Screen.Search) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Outlined.Search, "Search", tint = Color(0xFFC9C9CE), modifier = Modifier.size(22.dp)) }
-                FeedbackButton(big = true, modifier = Modifier.padding(end = if (day == today) 8.dp else 0.dp))
                 if (day == today) {
                     Box(
-                        Modifier.size(44.dp).clip(CircleShape)
+                        Modifier.padding(end = 8.dp).size(44.dp).clip(CircleShape)
                             .background(if (muted) Color(0xFF3A1F1F) else CardBg)
                             .clickable { muteSheet = true },
                         contentAlignment = Alignment.Center,
@@ -907,6 +917,10 @@ fun TodayScreen(tick: Int, open: (Screen) -> Unit) {
                         )
                     }
                 }
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(CardBg).clickable { open(Screen.Settings) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Outlined.Settings, "Settings", tint = Color(0xFFC9C9CE), modifier = Modifier.size(22.dp)) }
             }
             if (day != today) {
                 Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1959,9 +1973,10 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
     val startProp = remember(id) {
         existing?.taskId?.let { Cloud.proposals.value[it] }?.takeIf { it.byUid == Cloud.uid || sendBack }
     }
-    val seed = remember(id) { if (existing != null && startProp != null) startProp.applyTo(existing) else existing }
+    // A new one filled in by the assistant (Edit on its card) starts from what it understood.
+    val seed = remember(id) { if (existing != null && startProp != null) startProp.applyTo(existing) else existing ?: if (id == null) AssistantDraft.take() else null }
 
-    var type by remember { mutableStateOf(existing?.type ?: if (shareTitle != null) Type.ERRAND else Type.BILL) }
+    var type by remember { mutableStateOf(seed?.type ?: if (shareTitle != null) Type.ERRAND else Type.BILL) }
     var title by remember { mutableStateOf(seed?.title ?: shareTitle ?: "") }
     var notes by remember { mutableStateOf(seed?.notes ?: shareNotes) }
     val initDt = remember {
@@ -2633,7 +2648,7 @@ fun DigestScreen(onClose: () -> Unit) {
 // ---------- settings (name, paid cycles, setup) ----------
 
 @Composable
-fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
+fun SettingsScreen(tick: Int, onClose: () -> Unit = {}, open: (Screen) -> Unit) {
     val ctx = LocalContext.current
     val all by Store.reminders.collectAsState()
     val pkg = Uri.parse("package:${ctx.packageName}")
@@ -2658,10 +2673,8 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 130.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BigTitle("Settings", 44, Modifier.weight(1f))
-            FeedbackButton()
-        }
+        TopRow(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onClose, feedback = false)
+        BigTitle("Settings", 44)
 
         Caps("You")
         SetRow("Your name", value = name, chevron = true, onClick = { editingName = true })
@@ -2753,7 +2766,8 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
         SetRow("Feedback", sub = "What you've both logged", chevron = true, onClick = { open(Screen.Feedback) })
         SetRow(
             "Voice transcripts", sub = "English voice notes written down by Gemini",
-            value = if (hasKey) "On" else "Add key", chevron = true, onClick = { editingKey = true },
+            value = if (Transcriber.ownKey(ctx).isNotBlank()) "On" else if (hasKey) "On · set up for you" else "Add key",
+            chevron = true, onClick = { editingKey = true },
         )
         var checking by remember { mutableStateOf(false) }
         SetRow(
@@ -2780,7 +2794,9 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
             text = {
                 Column {
                     Text(
-                        "Make a free key at aistudio.google.com/apikey and paste it here. It stays on this phone only: not in the backup, not shared.",
+                        if (Transcriber.cloudKey(ctx).isNotBlank() && Transcriber.ownKey(ctx).isBlank())
+                            "Already set up for you, nothing to do. To use your own key instead, paste it here."
+                        else "Make a free key at aistudio.google.com/apikey and paste it here. It stays on this phone only: not in the backup, not shared.",
                         color = Muted, fontSize = 13.sp,
                     )
                     OutlinedTextField(
@@ -2801,12 +2817,13 @@ fun SettingsScreen(tick: Int, open: (Screen) -> Unit) {
                 }) { Text("Save", color = Blue) }
             },
             dismissButton = {
+                val own = Transcriber.ownKey(ctx).isNotBlank()
                 TextButton(onClick = {
-                    if (hasKey) {
-                        Transcriber.setKey(ctx, ""); hasKey = false
+                    if (own) {
+                        Transcriber.setKey(ctx, ""); hasKey = Transcriber.key(ctx).isNotBlank()
                     }
                     editingKey = false
-                }) { Text(if (hasKey) "Remove key" else "Cancel", color = Muted) }
+                }) { Text(if (own) "Remove my key" else "Cancel", color = Muted) }
             },
         )
     }

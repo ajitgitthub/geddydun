@@ -113,7 +113,7 @@ fun Modifier.glow(strong: Boolean = false): Modifier = drawBehind {
 
 // ---------- icons not in the core set ----------
 
-private fun pathIcon(name: String, d: String): ImageVector =
+fun pathIcon(name: String, d: String): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
         .addPath(pathData = addPathNodes(d), fill = SolidColor(Color.White))
         .build()

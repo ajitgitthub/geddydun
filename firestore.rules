@@ -19,6 +19,12 @@ service cloud.firestore {
         allow read: if signedIn() && me() == uid;
         allow write: if signedIn() && (me() == uid || me() == pid);
       }
+
+      // Keys our private sync job puts here. Only you can read yours; no phone can write.
+      match /private/{doc} {
+        allow read: if signedIn() && me() == uid;
+        allow write: if false;
+      }
     }
 
     // Short codes used to connect. Look-up only by exact code.

@@ -384,8 +384,21 @@ object Transcriber {
     val working = MutableStateFlow<Set<String>>(emptySet())
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("secrets", Context.MODE_PRIVATE)
-    fun key(ctx: Context): String = prefs(ctx).getString("geminiKey", "") ?: ""
+    /** The key in use: one pasted on this phone, else the one set up for us in Firebase. */
+    fun key(ctx: Context): String = ownKey(ctx).ifBlank { cloudKey(ctx) }
+    fun ownKey(ctx: Context): String = prefs(ctx).getString("geminiKey", "") ?: ""
+    fun cloudKey(ctx: Context): String = prefs(ctx).getString("cloudKey", "") ?: ""
     fun setKey(ctx: Context, k: String) = prefs(ctx).edit().putString("geminiKey", k.trim()).apply()
+
+    /** users/{me}/private/keys: written by our private sync job; only this account can read it. */
+    fun listenCloud(ctx: Context, uid: String) {
+        if (uid.isBlank()) return
+        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            .document("users/$uid/private/keys").addSnapshotListener { snap, _ ->
+                val k = snap?.getString("gemini")?.trim().orEmpty()
+                if (snap != null) prefs(ctx).edit().putString("cloudKey", k).apply()
+            }
+    }
 
     /** Calls [done] on the main thread with the English text, or not at all (not English, no key, failed). */
     fun run(ctx: Context, c: Clip, done: (String) -> Unit) {
