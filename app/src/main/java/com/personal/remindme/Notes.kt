@@ -125,7 +125,8 @@ object Notes {
     fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(20)
 
     /** Saves a note; moving it between private and shared moves it between the phone and Firestore. */
-    fun save(n: Note): String? {
+    fun save(note: Note): String? {
+        val n = note.copy(clips = withTexts(note.clips))
         val now = System.currentTimeMillis()
         val me = Cloud.uid
         val oldShared = shared.value.find { it.id == n.id }
@@ -167,8 +168,21 @@ object Notes {
         return null
     }
 
-    /** A transcript arrived for a clip of a note that's already saved. */
-    fun setClipText(noteId: String, clipId: String, text: String) {
+    /** Transcripts that arrived, by clip id: filled in on save if the note wasn't saved yet. */
+    private val texts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun withTexts(clips: List<Clip>) = clips.map { if (it.text.isBlank()) texts[it.id]?.let { t -> it.copy(text = t) } ?: it else it }
+
+    /** A transcript arrived for a clip of a note that's already saved (or is being saved right now). */
+    fun setClipText(noteId: String, clipId: String, text: String, tries: Int = 3) {
+        texts[clipId] = text
+        val found = shared.value.any { it.id == noteId && it.clips.any { c -> c.id == clipId } } ||
+            mine.value.any { it.id == noteId && it.clips.any { c -> c.id == clipId } }
+        if (!found) {
+            // The note may still be on its way (a new shared note): look again shortly.
+            if (tries > 0) android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed({ setClipText(noteId, clipId, text, tries - 1) }, 2_000)
+            return
+        }
         shared.value.find { it.id == noteId }?.let { n ->
             if (n.clips.none { it.id == clipId }) return
             val clips = n.clips.map { if (it.id == clipId) it.copy(text = text) else it }

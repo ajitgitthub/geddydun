@@ -1,2 +1,3 @@
-- The dock's buttons are now evenly spaced, and both halves are the same height.
-- If the Gemini button can't get through, it now tells you why instead of a general message, and tries a second Gemini model first.
+- Voice notes are now written down by the phone's own speech-to-text: free, no internet needed, the recording stays on your phone. Gemini only steps in if the phone hears nothing.
+- A recording that wasn't written down shows why, with a "Write it down" button (works on older recordings too).
+- Fixed: the written-down text could get lost if you saved the note before it arrived.

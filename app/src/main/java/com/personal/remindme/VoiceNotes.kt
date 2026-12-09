@@ -240,7 +240,10 @@ private fun Wave(id: String, progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ClipRow(noteId: String, shared: Boolean, c: Clip, showBy: Boolean, onDelete: (() -> Unit)? = null) {
+fun ClipRow(
+    noteId: String, shared: Boolean, c: Clip, showBy: Boolean,
+    onText: ((String) -> Unit)? = null, onDelete: (() -> Unit)? = null,
+) {
     val ctx = LocalContext.current
     val playing by Player.playing.collectAsState()
     val on = playing == c.id
@@ -275,6 +278,7 @@ fun ClipRow(noteId: String, shared: Boolean, c: Clip, showBy: Boolean, onDelete:
             Icon(Icons.Outlined.Delete, "Delete voice note", tint = Muted, modifier = Modifier.size(18.dp))
         } else Box(Modifier.width(6.dp))
     }
+    val fails by Transcriber.failed.collectAsState()
     val line = when {
         c.text.isNotBlank() -> "\u201C${c.text}\u201D"
         c.id in working -> "Writing it down…"
@@ -284,6 +288,22 @@ fun ClipRow(noteId: String, shared: Boolean, c: Clip, showBy: Boolean, onDelete:
         Text(
             line, color = if (c.text.isNotBlank()) TextC else Muted, fontSize = 14.sp, lineHeight = 20.sp,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+        )
+    } else if (Transcriber.canRun(ctx)) Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(fails[c.id] ?: "Not written down yet", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(
+            if (c.id in fails) "Try again" else "Write it down", color = BlueText, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                VoiceClips.fetch(ctx, noteId, shared, c) { f ->
+                    if (f == null) {
+                        Transcriber.failed.value = Transcriber.failed.value + (c.id to "Couldn't load this voice note"); return@fetch
+                    }
+                    Transcriber.run(ctx, c) { text -> (onText ?: { t -> Notes.setClipText(noteId, c.id, t) })(text) }
+                }
+            }.padding(horizontal = 8.dp, vertical = 6.dp),
         )
     }
     }
@@ -298,17 +318,19 @@ fun VoiceSection(noteId: String, shared: Boolean, clips: List<Clip>, onChange: (
     var elapsed by remember { mutableLongStateOf(0L) }
     val latest by androidx.compose.runtime.rememberUpdatedState(clips)
 
+    // Still editing: put it in the list. Already saved: put it on the saved note too.
+    fun putText(clipId: String, text: String) {
+        if (latest.any { it.id == clipId }) onChange(latest.map { if (it.id == clipId) it.copy(text = text) else it })
+        Notes.setClipText(noteId, clipId, text)
+    }
+
     fun stop() {
         val c = Recorder.stop(ctx)
         if (c == null) {
             Toast.makeText(ctx, "Too short. Hold on a bit longer next time.", Toast.LENGTH_SHORT).show(); return
         }
         onChange(latest + c)
-        Transcriber.run(ctx, c) { text ->
-            // Still editing: put it in the list. Already saved: put it on the saved note too.
-            if (latest.any { it.id == c.id }) onChange(latest.map { if (it.id == c.id) it.copy(text = text) else it })
-            Notes.setClipText(noteId, c.id, text)
-        }
+        Transcriber.run(ctx, c) { text -> putText(c.id, text) }
     }
 
     fun start() {
@@ -328,7 +350,9 @@ fun VoiceSection(noteId: String, shared: Boolean, clips: List<Clip>, onChange: (
     DisposableEffect(Unit) { onDispose { if (Recorder.recording.value != null) stop(); Player.stop() } }
 
     Caps("Voice")
-    clips.forEach { c -> ClipRow(noteId, shared, c, showBy = shared) { onChange(latest.filter { it.id != c.id }) } }
+    clips.forEach { c ->
+        ClipRow(noteId, shared, c, showBy = shared, onText = { putText(c.id, it) }) { onChange(latest.filter { it.id != c.id }) }
+    }
     if (recordingHere) {
         Row(
             Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A1414))
@@ -361,7 +385,7 @@ fun VoiceSection(noteId: String, shared: Boolean, clips: List<Clip>, onChange: (
     Column {
         Text(
             (if (shared) "Up to 3 minutes each. Both of you can hear them." else "Up to 3 minutes each. Kept on this phone only (not in the backup).") +
-                if (Transcriber.key(ctx).isBlank()) " Add a Google key in Settings to get English ones written down." else " English ones are written down too.",
+                if (Transcriber.canRun(ctx)) " English ones are written down too." else " Add a Google key in Settings to get English ones written down.",
             color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
         )
     }
@@ -380,7 +404,9 @@ val MicIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
  * this phone (its own file, never in the backup or the code). Without a key, nothing is sent.
  */
 object Transcriber {
-    private const val MODEL = "gemini-3.1-flash-lite"
+    private val MODELS = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+    /** clipId -> why it couldn't be written down (shown under the clip with Try again). */
+    val failed = MutableStateFlow<Map<String, String>>(emptyMap())
     val working = MutableStateFlow<Set<String>>(emptySet())
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("secrets", Context.MODE_PRIVATE)
@@ -401,22 +427,46 @@ object Transcriber {
     }
 
     /** Calls [done] on the main thread with the English text, or not at all (not English, no key, failed). */
+    /** The phone's own speech-to-text can do it, or Gemini as a backup. */
+    fun canRun(ctx: Context) = PhoneStt.available(ctx) || key(ctx).isNotBlank()
+
+    /** Phone speech-to-text first (free, on the phone); Gemini only if that heard nothing. Main thread. */
     fun run(ctx: Context, c: Clip, done: (String) -> Unit) {
-        val k = key(ctx)
         val f = VoiceClips.file(ctx, c.id)
-        if (k.isBlank() || !f.exists()) return
+        if (!canRun(ctx) || !f.exists() || c.id in working.value) return
         working.value = working.value + c.id
+        failed.value = failed.value - c.id
         val main = android.os.Handler(android.os.Looper.getMainLooper())
-        Thread {
-            val text = runCatching { ask(k, f) }.getOrNull()
-            main.post {
-                working.value = working.value - c.id
-                if (!text.isNullOrBlank()) done(text)
-            }
-        }.start()
+
+        fun ok(text: String) { working.value = working.value - c.id; done(text) }
+        fun fail(why: String) { working.value = working.value - c.id; failed.value = failed.value + (c.id to why) }
+
+        fun viaGemini(phoneWhy: String?) {
+            val k = key(ctx)
+            if (k.isBlank()) return fail(phoneWhy ?: "Couldn't hear any words")
+            Thread {
+                val res = runCatching { ask(k, f) }.getOrElse { Result.failure(it) }
+                main.post {
+                    val text = res.getOrNull()
+                    if (!text.isNullOrBlank()) ok(text)
+                    else fail(res.exceptionOrNull()?.let { reason(it) } ?: phoneWhy ?: "Nothing to write down")
+                }
+            }.start()
+        }
+
+        if (PhoneStt.available(ctx)) PhoneStt.run(ctx, f, c.dur) { text, why ->
+            if (!text.isNullOrBlank()) ok(text) else viaGemini(why)
+        } else viaGemini(null)
     }
 
-    private fun ask(key: String, f: File): String? {
+    private class Why(msg: String) : Exception(msg)
+    private fun reason(e: Throwable) = when (e) {
+        is Why -> e.message.orEmpty()
+        is java.io.IOException -> "No connection to Gemini"
+        else -> "Couldn't read Gemini's answer"
+    }
+
+    private fun ask(key: String, f: File): Result<String> {
         val prompt = "This is a short voice note from a family reminders app. If the speech is mainly English, " +
             "write down exactly what is said, with punctuation, no extra words. If it is mainly another language, return english false. " +
             "Return JSON only: {\"english\": true or false, \"text\": \"...\"}"
@@ -430,8 +480,9 @@ object Transcriber {
                 ),
             ),
         ).put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json"))
-        for (attempt in 0..1) {
-            val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
+        var why = "Gemini didn't answer"
+        for (model in MODELS) for (attempt in 0..1) {
+            val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 .openConnection() as java.net.HttpURLConnection
             c.requestMethod = "POST"
             c.connectTimeout = 20_000
@@ -442,15 +493,24 @@ object Transcriber {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = c.responseCode
             if (code == 503 && attempt == 0) {
-                Thread.sleep(10_000); continue // busy; try once more
+                Thread.sleep(3_000); continue // busy; try once more
             }
-            if (code != 200) return null
+            if (code != 200) {
+                val msg = runCatching {
+                    JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message")
+                }.getOrNull().orEmpty().take(120)
+                why = "Gemini said no ($code). $msg".trim()
+                break // next model
+            }
             val out = JSONObject(c.inputStream.bufferedReader().readText())
-            val txt = out.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-                .getJSONArray("parts").getJSONObject(0).getString("text")
+            val parts = out.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+            val txt = (0 until parts.length()).map { parts.getJSONObject(it) }
+                .filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
             val j = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
-            return if (j.optBoolean("english")) j.optString("text").trim().take(4000) else null
+            if (!j.optBoolean("english")) return Result.failure(Why("Not English, so not written down"))
+            val t = j.optString("text").trim().take(4000)
+            return if (t.isBlank()) Result.failure(Why("Couldn't hear any words")) else Result.success(t)
         }
-        return null
+        return Result.failure(Why(why))
     }
 }
