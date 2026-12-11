@@ -2160,6 +2160,7 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
     ) {
         TopRow(Icons.Outlined.Close, "Close", onClose)
+        if (current != null && current.type != Type.CHECK && !current.assignedByMe) UndoCard(current) { onClose() }
         Row(verticalAlignment = Alignment.CenterVertically) {
             BigTitle(if (existing == null) "New reminder" else if (review) "Edit errand" else "Edit reminder", 28, Modifier.weight(1f))
             Text(

@@ -38,7 +38,7 @@ object FollowUp {
         id.toString(), JSONObject().put("prev", w.prevDue).put("at", w.askAt).put("stage", w.stage).put("done", w.doneAt).toString(),
     ).apply()
 
-    private fun forget(ctx: Context, id: Long) {
+    fun forget(ctx: Context, id: Long) {
         prefs(ctx).edit().remove(id.toString()).apply()
         ctx.getSystemService(AlarmManager::class.java).cancel(askPi(ctx, id))
         NotificationManagerCompat.from(ctx).cancel(key(id))

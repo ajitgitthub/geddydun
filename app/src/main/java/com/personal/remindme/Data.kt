@@ -392,7 +392,7 @@ object Store {
         emptyList()
     }
 
-    private fun toJson(r: Reminder) = JSONObject().apply {
+    fun toJson(r: Reminder) = JSONObject().apply {
         put("id", r.id)
         put("type", r.type.name)
         put("title", r.title)
@@ -438,7 +438,7 @@ object Store {
         put("history", hist)
     }
 
-    private fun fromJson(o: JSONObject): Reminder {
+    fun fromJson(o: JSONObject): Reminder {
         val items = o.optJSONArray("items") ?: JSONArray()
         val hist = o.optJSONArray("history") ?: JSONArray()
         return Reminder(

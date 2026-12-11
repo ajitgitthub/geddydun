@@ -1,3 +1,2 @@
-- Voice notes are now written down by the phone's own speech-to-text: free, no internet needed, the recording stays on your phone. Gemini only steps in if the phone hears nothing.
-- A recording that wasn't written down shows why, with a "Write it down" button (works on older recordings too).
-- Fixed: the written-down text could get lost if you saved the note before it arrived.
+- Tapped Done by mistake? Open the alarm: "Undo done" puts it back, or pick when it should ring again today.
+- Snoozed the wrong amount? Open the alarm to change the snooze (15 min, 30 min, 1 hr, 2 hr or a time) or cancel it.

@@ -118,6 +118,8 @@ object Actions {
             Act.TOMORROW -> r.copy(snoozeUntil = Scheduler.tomorrowSameTime(r), rings = 0)
         }
         Store.upsert(updated)
+        if (act == Act.DONE && !r.isBoth && !r.assignedToMe) Undo.done(ctx, r, updated)
+        if (act == Act.SNOOZE) Undo.snoozed(ctx, r.id, minutes)
         if (act == Act.DONE) {
             Store.logDone(r)
             Celebrate.play(ctx)
