@@ -385,7 +385,7 @@ fun VoiceSection(noteId: String, shared: Boolean, clips: List<Clip>, onChange: (
     Column {
         Text(
             (if (shared) "Up to 3 minutes each. Both of you can hear them." else "Up to 3 minutes each. Kept on this phone only (not in the backup).") +
-                if (Transcriber.canRun(ctx)) " English ones are written down too." else " Add a Google key in Settings to get English ones written down.",
+                if (Transcriber.canRun(ctx)) " English ones are written down too." else "",
             color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
         )
     }
@@ -399,118 +399,29 @@ val MicIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
     )
 }
 
-/**
- * English voice notes written down by Gemini. The Google key is pasted in Settings and kept only on
- * this phone (its own file, never in the backup or the code). Without a key, nothing is sent.
- */
+/** English voice notes written down by the phone's own speech-to-text. Nothing leaves the phone. */
 object Transcriber {
-    private val MODELS = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+    val working = MutableStateFlow<Set<String>>(emptySet())
     /** clipId -> why it couldn't be written down (shown under the clip with Try again). */
     val failed = MutableStateFlow<Map<String, String>>(emptyMap())
-    val working = MutableStateFlow<Set<String>>(emptySet())
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("secrets", Context.MODE_PRIVATE)
-    /** The key in use: one pasted on this phone, else the one set up for us in Firebase. */
-    fun key(ctx: Context): String = ownKey(ctx).ifBlank { cloudKey(ctx) }
-    fun ownKey(ctx: Context): String = prefs(ctx).getString("geminiKey", "") ?: ""
-    fun cloudKey(ctx: Context): String = prefs(ctx).getString("cloudKey", "") ?: ""
-    fun setKey(ctx: Context, k: String) = prefs(ctx).edit().putString("geminiKey", k.trim()).apply()
+    fun canRun(ctx: Context) = PhoneStt.available(ctx)
 
-    /** users/{me}/private/keys: written by our private sync job; only this account can read it. */
-    fun listenCloud(ctx: Context, uid: String) {
-        if (uid.isBlank()) return
-        com.google.firebase.firestore.FirebaseFirestore.getInstance()
-            .document("users/$uid/private/keys").addSnapshotListener { snap, _ ->
-                val k = snap?.getString("gemini")?.trim().orEmpty()
-                if (snap != null) prefs(ctx).edit().putString("cloudKey", k).apply()
-            }
+    /** Removes the old Gemini key copy this app kept (Gemini isn't used any more). */
+    fun forgetOldKey(ctx: Context) {
+        runCatching { ctx.deleteSharedPreferences("secrets") }
     }
 
-    /** Calls [done] on the main thread with the English text, or not at all (not English, no key, failed). */
-    /** The phone's own speech-to-text can do it, or Gemini as a backup. */
-    fun canRun(ctx: Context) = PhoneStt.available(ctx) || key(ctx).isNotBlank()
-
-    /** Phone speech-to-text first (free, on the phone); Gemini only if that heard nothing. Main thread. */
+    /** Calls [done] on the main thread with the text; failures show under the clip. */
     fun run(ctx: Context, c: Clip, done: (String) -> Unit) {
         val f = VoiceClips.file(ctx, c.id)
         if (!canRun(ctx) || !f.exists() || c.id in working.value) return
         working.value = working.value + c.id
         failed.value = failed.value - c.id
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-
-        fun ok(text: String) { working.value = working.value - c.id; done(text) }
-        fun fail(why: String) { working.value = working.value - c.id; failed.value = failed.value + (c.id to why) }
-
-        fun viaGemini(phoneWhy: String?) {
-            val k = key(ctx)
-            if (k.isBlank()) return fail(phoneWhy ?: "Couldn't hear any words")
-            Thread {
-                val res = runCatching { ask(k, f) }.getOrElse { Result.failure(it) }
-                main.post {
-                    val text = res.getOrNull()
-                    if (!text.isNullOrBlank()) ok(text)
-                    else fail(res.exceptionOrNull()?.let { reason(it) } ?: phoneWhy ?: "Nothing to write down")
-                }
-            }.start()
+        PhoneStt.run(ctx, f, c.dur) { text, why ->
+            working.value = working.value - c.id
+            if (!text.isNullOrBlank()) done(text)
+            else failed.value = failed.value + (c.id to (why ?: "Couldn't hear any words"))
         }
-
-        if (PhoneStt.available(ctx)) PhoneStt.run(ctx, f, c.dur) { text, why ->
-            if (!text.isNullOrBlank()) ok(text) else viaGemini(why)
-        } else viaGemini(null)
-    }
-
-    private class Why(msg: String) : Exception(msg)
-    private fun reason(e: Throwable) = when (e) {
-        is Why -> e.message.orEmpty()
-        is java.io.IOException -> "No connection to Gemini"
-        else -> "Couldn't read Gemini's answer"
-    }
-
-    private fun ask(key: String, f: File): Result<String> {
-        val prompt = "This is a short voice note from a family reminders app. If the speech is mainly English, " +
-            "write down exactly what is said, with punctuation, no extra words. If it is mainly another language, return english false. " +
-            "Return JSON only: {\"english\": true or false, \"text\": \"...\"}"
-        val body = JSONObject().put(
-            "contents", JSONArray().put(
-                JSONObject().put(
-                    "parts", JSONArray()
-                        .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/mp4")
-                            .put("data", android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))))
-                        .put(JSONObject().put("text", prompt)),
-                ),
-            ),
-        ).put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json"))
-        var why = "Gemini didn't answer"
-        for (model in MODELS) for (attempt in 0..1) {
-            val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-                .openConnection() as java.net.HttpURLConnection
-            c.requestMethod = "POST"
-            c.connectTimeout = 20_000
-            c.readTimeout = 60_000
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("x-goog-api-key", key)
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = c.responseCode
-            if (code == 503 && attempt == 0) {
-                Thread.sleep(3_000); continue // busy; try once more
-            }
-            if (code != 200) {
-                val msg = runCatching {
-                    JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message")
-                }.getOrNull().orEmpty().take(120)
-                why = "Gemini said no ($code). $msg".trim()
-                break // next model
-            }
-            val out = JSONObject(c.inputStream.bufferedReader().readText())
-            val parts = out.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-            val txt = (0 until parts.length()).map { parts.getJSONObject(it) }
-                .filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
-            val j = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
-            if (!j.optBoolean("english")) return Result.failure(Why("Not English, so not written down"))
-            val t = j.optString("text").trim().take(4000)
-            return if (t.isBlank()) Result.failure(Why("Couldn't hear any words")) else Result.success(t)
-        }
-        return Result.failure(Why(why))
     }
 }

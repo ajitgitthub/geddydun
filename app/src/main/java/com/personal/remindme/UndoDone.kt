@@ -105,18 +105,6 @@ private fun pickToday(ctx: Context, done: (Long) -> Unit) {
     }, n.hour, n.minute, false).show()
 }
 
-@Composable
-private fun UChip(label: String, selected: Boolean = false, warm: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Text(
-        label, fontSize = 12.sp, maxLines = 1,
-        color = if (warm || selected) BlueText else TextC,
-        modifier = Modifier.clip(shape)
-            .then(if (selected) Modifier.background(BlueBg) else Modifier.border(1.dp, if (warm) Color(0xFF4A2A2D) else Color(0xFF2A2A2E), shape))
-            .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 5.dp),
-    )
-}
-
 /** Top of an alarm's screen: undo a Done by mistake, or change a snooze. [onUndone] runs after an undo. */
 @Composable
 fun UndoCard(r: Reminder, onUndone: () -> Unit) {
@@ -127,70 +115,48 @@ fun UndoCard(r: Reminder, onUndone: () -> Unit) {
     if (done == null && snoozing == null) return
 
     fun undo(at: Long?) {
-        val when_ = Undo.undoDone(ctx, done!!, at)
-        Toast.makeText(ctx, "Back on · rings ${fmtWhen(when_)}", Toast.LENGTH_SHORT).show()
+        val whenAt = Undo.undoDone(ctx, done!!, at)
+        Toast.makeText(ctx, "Back on · rings ${fmtWhen(whenAt)}", Toast.LENGTH_SHORT).show()
         onUndone()
     }
 
-    val shape = RoundedCornerShape(16.dp)
-    if (done != null) {
-        Column(
-            Modifier.padding(top = 10.dp).fillMaxWidth().clip(shape).background(BlueBg).padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Outlined.CheckCircle, null, tint = BlueText, modifier = Modifier.size(16.dp))
-                Text(
-                    (if (r.type == Type.BILL) "Marked paid at " else "Marked done at ") + fmtTime(done.at),
-                    color = BlueText, fontSize = 14.sp,
-                )
-            }
-            Text(
-                if (done.completed) "Finished, won't ring again" else "Next ring: ${fmtWhen(r.dueAt)}",
-                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp),
+    Column(Modifier.padding(bottom = 8.dp)) {
+        if (done != null) {
+            Caps(
+                (if (r.type == Type.BILL) "Paid at " else "Done at ") + fmtTime(done.at) +
+                    if (done.completed) " · won't ring again" else " · next ${fmtWhen(r.dueAt)}",
+                Modifier.padding(top = 0.dp),
             )
-            Text(
-                if (r.type == Type.BILL) "Undo paid" else "Undo done", color = OnAccent, fontSize = 13.sp,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Blue).clickable { undo(null) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-            )
-            Text("Ring again today", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill(if (r.type == Type.BILL) "Undo paid" else "Undo done", true) { undo(null) }
+            Caps("Or ring again today")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(10 to "In 10 min", 30 to "In 30 min", 60 to "In 1 hr").forEach { (m, l) ->
-                    UChip(l, warm = true) { undo(System.currentTimeMillis() + m * 60_000L) }
+                    Pill(l, false) { undo(System.currentTimeMillis() + m * 60_000L) }
                 }
-                UChip("Pick time", warm = true) { pickToday(ctx) { undo(it) } }
+                Pill("Pick time", false) { pickToday(ctx) { undo(it) } }
             }
-        }
-    } else if (snoozing != null) {
-        val info = Undo.lastSnooze(ctx, r)
-        val from = info?.at?.takeIf { it > 0 } ?: now
-        fun set(until: Long?) {
-            Undo.setSnooze(ctx, r, until)
-            Toast.makeText(ctx, if (until == null) "Snooze cancelled" else "Rings ${fmtTime(until)}", Toast.LENGTH_SHORT).show()
-        }
-        Column(
-            Modifier.padding(top = 10.dp).fillMaxWidth().clip(shape).background(CardBg)
-                .border(1.dp, Color(0xFF2A2A2E), shape).padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            Text("Snoozed · rings ${fmtTime(snoozing)}", color = TextC, fontSize = 14.sp)
-            if (info != null && info.mins > 0) Text(
-                "You chose ${if (info.mins < 60) "${info.mins} min" else "${info.mins / 60} hr"} at ${fmtTime(info.at)}",
-                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),
-            )
-            Text("Change to", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        } else if (snoozing != null) {
+            val info = Undo.lastSnooze(ctx, r)
+            val from = info?.at?.takeIf { it > 0 } ?: now
+            fun set(until: Long?) {
+                Undo.setSnooze(ctx, r, until)
+                Toast.makeText(ctx, if (until == null) "Snooze cancelled" else "Rings ${fmtTime(until)}", Toast.LENGTH_SHORT).show()
+            }
+            Caps("Snoozed · rings ${fmtTime(snoozing)}", Modifier.padding(top = 0.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(15 to "15 min", 30 to "30 min", 60 to "1 hr", 120 to "2 hr").forEach { (m, l) ->
-                    val target = (from + m * 60_000L).let { if (it <= System.currentTimeMillis()) System.currentTimeMillis() + m * 60_000L else it }
-                    UChip(l, selected = info?.mins == m, warm = false) {
+                    Pill(l, info?.mins == m) {
+                        val target = (from + m * 60_000L).let { if (it <= System.currentTimeMillis()) System.currentTimeMillis() + m * 60_000L else it }
                         Undo.snoozed(ctx, r.id, m, from)
                         set(target)
                     }
                 }
-                UChip("Pick time", warm = false) { pickToday(ctx) { set(it) } }
+                Pill("Pick time", false) { pickToday(ctx) { set(it) } }
             }
             Text(
-                "Cancel snooze", color = BlueText, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(8.dp)).clickable { set(null) }.padding(vertical = 2.dp),
+                "Cancel snooze", color = BlueText, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(CardBg)
+                    .clickable { set(null) }.padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
     }

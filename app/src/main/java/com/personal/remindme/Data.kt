@@ -59,6 +59,8 @@ data class HistoryEvent(
     val ts: Long, val title: String, val text: String, val done: Boolean, val bill: Boolean = false,
     /** Alarm rang, snoozed or moved: a log to check alarms are working. */
     val alarm: Boolean = false,
+    /** The reminder it's about (0 = not recorded, older entries). */
+    val rid: Long = 0L,
 )
 
 data class Reminder(
@@ -232,7 +234,7 @@ object Store {
             val o = a.getJSONObject(it)
             HistoryEvent(
                 o.getLong("ts"), o.optString("title"), o.optString("text"),
-                o.optBoolean("done"), o.optBoolean("bill"), o.optBoolean("alarm"),
+                o.optBoolean("done"), o.optBoolean("bill"), o.optBoolean("alarm"), o.optLong("rid"),
             )
         }
     } catch (_: Exception) {
@@ -245,7 +247,7 @@ object Store {
         _events.value = list
         val a = JSONArray()
         list.forEach {
-            a.put(JSONObject().put("ts", it.ts).put("title", it.title).put("text", it.text).put("done", it.done).put("bill", it.bill).put("alarm", it.alarm))
+            a.put(JSONObject().put("ts", it.ts).put("title", it.title).put("text", it.text).put("done", it.done).put("bill", it.bill).put("alarm", it.alarm).put("rid", it.rid))
         }
         prefs.edit().putString("events", a.toString()).apply()
     }
@@ -253,12 +255,12 @@ object Store {
     /** A reminder, errand or check-later item was finished. Shared ones are logged in the cloud instead. */
     fun logDone(r: Reminder) {
         if (r.isTest || r.type == Type.BILL || r.sharedId != null || r.taskId != null) return
-        logEvent(HistoryEvent(System.currentTimeMillis(), r.title, if (r.type == Type.CHECK) "Check later · done" else "Done · you", done = true))
+        logEvent(HistoryEvent(System.currentTimeMillis(), r.title, if (r.type == Type.CHECK) "Check later · done" else "Done · you", done = true, rid = r.id))
     }
 
     /** Alarm log: rang, snoozed, moved. Kept for every reminder, test alarms included. */
     fun logAlarm(r: Reminder, text: String) =
-        logEvent(HistoryEvent(System.currentTimeMillis(), r.title, text, done = false, alarm = true))
+        logEvent(HistoryEvent(System.currentTimeMillis(), r.title, text, done = false, alarm = true, rid = r.id))
 
     private fun logItemChanges(old: Reminder?, new: Reminder) {
         if (old == null || new.isTest || new.sharedId != null || new.taskId != null) return
@@ -271,7 +273,7 @@ object Store {
         val added = new.items.filter { it.id !in before }.map { it.name }
         if (added.isNotEmpty()) {
             val names = if (added.size > 4) "${added.size} items" else added.joinToString(", ")
-            logEvent(HistoryEvent(now, new.title, "You added $names", done = false))
+            logEvent(HistoryEvent(now, new.title, "You added $names", done = false, rid = new.id))
         }
     }
 

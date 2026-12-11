@@ -1,2 +1,4 @@
-- Tapped Done by mistake? Open the alarm: "Undo done" puts it back, or pick when it should ring again today.
-- Snoozed the wrong amount? Open the alarm to change the snooze (15 min, 30 min, 1 hr, 2 hr or a time) or cancel it.
+- Gemini is gone: no Gemini button, no key. Voice notes are written down by your phone only.
+- The dock now has four evenly spaced buttons: Today, Lists, Notes and +.
+- Snooze and Undo done at the top of an alarm now look like the rest of the app.
+- History: tap the pencil on a reminder to open and edit it.

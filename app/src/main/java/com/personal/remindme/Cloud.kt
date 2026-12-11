@@ -160,7 +160,7 @@ object Cloud {
 
     private fun onSignedIn() {
         mergeDuplicates()
-        Transcriber.listenCloud(app, uid)
+        Transcriber.forgetOldKey(app)
         ensureProfile()
         listenPeople()
         listenInvites()

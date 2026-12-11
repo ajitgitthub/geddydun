@@ -372,7 +372,7 @@ fun AppRoot(state: MutableState<Screen>, tick: Int) {
                             }
                         }
                         is Screen.Changes -> ChangesScreen(scr.taskId, back) { screen = it }
-                        Screen.History -> HistoryScreen(back)
+                        Screen.History -> HistoryScreen(back) { screen = it }
                         is Screen.Review -> ReviewRoute(scr.taskId, scr.localId, back) { screen = it }
                         Screen.Search -> SearchScreen(back) { screen = it }
                         is Screen.Paid -> PaidScreen(scr.id, back)
@@ -397,7 +397,6 @@ fun AppRoot(state: MutableState<Screen>, tick: Int) {
             }
         }
         if (current.isTab) Dock(current, Modifier.align(Alignment.BottomCenter)) { screen = it }
-        AssistantSheet { screen = it }
     }
     val feedbackOpen by FeedbackBox.sheet.collectAsState()
     if (feedbackOpen) FeedbackSheet(
@@ -476,7 +475,7 @@ fun UpdateDialog() {
 
 @Composable
 fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
-    // Two pills, same height; five equal slots (3 tabs + 2 actions) so every icon is evenly spaced.
+    // Two pills, same height; four equal slots (3 tabs + Add) so every icon is evenly spaced.
     Row(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)
             .height(IntrinsicSize.Min),
@@ -523,17 +522,11 @@ fun Dock(current: Screen, modifier: Modifier, go: (Screen) -> Unit) {
                 }
             }
         }
-        // Actions: ask Gemini, add.
+        // Add: the fourth slot, same width as each tab.
         Row(
-            Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(30.dp)).background(DockBg).padding(5.dp),
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(30.dp)).background(DockBg).padding(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(BlueBg).clickable { Assistant.open.value = true },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(SparkleIcon, "Ask Gemini", tint = Blue, modifier = Modifier.size(22.dp)) }
-            }
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).background(Blue)
@@ -1980,7 +1973,7 @@ fun EditScreen(id: Long?, sendBack: Boolean = false, shareTitle: String? = null,
         existing?.taskId?.let { Cloud.proposals.value[it] }?.takeIf { it.byUid == Cloud.uid || sendBack }
     }
     // A new one filled in by the assistant (Edit on its card) starts from what it understood.
-    val seed = remember(id) { if (existing != null && startProp != null) startProp.applyTo(existing) else existing ?: if (id == null) AssistantDraft.take() else null }
+    val seed = remember(id) { if (existing != null && startProp != null) startProp.applyTo(existing) else existing }
 
     var type by remember { mutableStateOf(seed?.type ?: if (shareTitle != null) Type.ERRAND else Type.BILL) }
     var title by remember { mutableStateOf(seed?.title ?: shareTitle ?: "") }
@@ -2672,8 +2665,6 @@ fun SettingsScreen(tick: Int, onClose: () -> Unit = {}, open: (Screen) -> Unit) 
     var digestTime by remember { mutableStateOf(LocalTime.of(Store.digestHour, Store.digestMinute)) }
     var name by remember { mutableStateOf(Store.userName) }
     var editingName by remember { mutableStateOf(false) }
-    var editingKey by remember { mutableStateOf(false) }
-    var hasKey by remember { mutableStateOf(Transcriber.key(ctx).isNotBlank()) }
     val bills = all.filter { it.type == Type.BILL && !it.isTest }
 
     Column(
@@ -2771,11 +2762,6 @@ fun SettingsScreen(tick: Int, onClose: () -> Unit = {}, open: (Screen) -> Unit) 
 
         Caps("App")
         SetRow("Feedback", sub = "What you've both logged", chevron = true, onClick = { open(Screen.Feedback) })
-        SetRow(
-            "Voice transcripts", sub = "English voice notes written down by Gemini",
-            value = if (Transcriber.ownKey(ctx).isNotBlank()) "On" else if (hasKey) "On · set up for you" else "Add key",
-            chevron = true, onClick = { editingKey = true },
-        )
         var checking by remember { mutableStateOf(false) }
         SetRow(
             "Check for updates", sub = "Version ${Updater.currentName(ctx)}",
@@ -2788,49 +2774,6 @@ fun SettingsScreen(tick: Int, onClose: () -> Unit = {}, open: (Screen) -> Unit) 
                         if (!found) Toast.makeText(ctx, "You're on the latest version", Toast.LENGTH_SHORT).show()
                     }
                 }
-            },
-        )
-    }
-
-    if (editingKey) {
-        var draft by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { editingKey = false },
-            containerColor = SheetBg,
-            title = { Text("Google key") },
-            text = {
-                Column {
-                    Text(
-                        if (Transcriber.cloudKey(ctx).isNotBlank() && Transcriber.ownKey(ctx).isBlank())
-                            "Already set up for you, nothing to do. To use your own key instead, paste it here."
-                        else "Make a free key at aistudio.google.com/apikey and paste it here. It stays on this phone only: not in the backup, not shared.",
-                        color = Muted, fontSize = 13.sp,
-                    )
-                    OutlinedTextField(
-                        value = draft, onValueChange = { draft = it.trim() }, singleLine = true,
-                        shape = FieldShape, colors = fieldColors(),
-                        placeholder = { Text(if (hasKey) "Key saved · paste a new one" else "Paste key") },
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (draft.isNotBlank()) {
-                        Transcriber.setKey(ctx, draft); hasKey = true
-                    }
-                    editingKey = false
-                }) { Text("Save", color = Blue) }
-            },
-            dismissButton = {
-                val own = Transcriber.ownKey(ctx).isNotBlank()
-                TextButton(onClick = {
-                    if (own) {
-                        Transcriber.setKey(ctx, ""); hasKey = Transcriber.key(ctx).isNotBlank()
-                    }
-                    editingKey = false
-                }) { Text(if (own) "Remove my key" else "Cancel", color = Muted) }
             },
         )
     }
@@ -3478,12 +3421,12 @@ fun ChangesScreen(taskId: String, onClose: () -> Unit, go: (Screen) -> Unit) {
 
 // ---------- history ----------
 
-private data class HistRow(val ts: Long, val title: String, val text: String, val done: Boolean, val bill: Boolean, val alarm: Boolean = false)
+private data class HistRow(val ts: Long, val title: String, val text: String, val done: Boolean, val bill: Boolean, val alarm: Boolean = false, val rid: Long = 0L)
 
 private val histDayFmt = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
 
 @Composable
-fun HistoryScreen(onClose: () -> Unit) {
+fun HistoryScreen(onClose: () -> Unit, open: (Screen) -> Unit = {}) {
     val all by Store.reminders.collectAsState()
     val events by Store.events.collectAsState()
     val logs by Cloud.logs.collectAsState()
@@ -3491,9 +3434,14 @@ fun HistoryScreen(onClose: () -> Unit) {
     val rows = remember(all, events, logs) {
         val out = mutableListOf<HistRow>()
         all.filter { !it.isTest && it.type == Type.BILL }.forEach { b ->
-            b.history.forEach { out += HistRow(it.paidAt, b.title, "Paid · ${paidLabel(it)}", done = true, bill = true) }
+            b.history.forEach { out += HistRow(it.paidAt, b.title, "Paid · ${paidLabel(it)}", done = true, bill = true, rid = b.id) }
         }
-        events.forEach { out += HistRow(it.ts, it.title, it.text, it.done, it.bill, it.alarm) }
+        // Older entries didn't record which reminder: find it by title (not for list ticks).
+        events.forEach { e ->
+            val rid = e.rid.takeIf { id -> all.any { it.id == id } }
+                ?: all.firstOrNull { !it.isTest && it.title == e.title && !e.text.contains("ticked by") }?.id ?: 0L
+            out += HistRow(e.ts, e.title, e.text, e.done, e.bill, e.alarm, rid)
+        }
         logs.forEach { (key, entries) ->
             val r = all.find { it.sharedId == key || it.taskId == key } ?: return@forEach
             entries.forEach { e ->
@@ -3505,9 +3453,9 @@ fun HistoryScreen(onClose: () -> Unit) {
                     e.text.startsWith("did it") -> HistRow(
                         e.ts, r.title,
                         (if (me) "Done · you" else "Done by ${e.who}") + if (r.assignedByMe || r.isBoth) "" else if (r.taskId != null) " · asked by ${r.taskPerson}" else "",
-                        true, false,
+                        true, false, rid = r.id,
                     )
-                    else -> HistRow(e.ts, r.title, "$who ${e.text}", false, false)
+                    else -> HistRow(e.ts, r.title, "$who ${e.text}", false, false, rid = r.id)
                 }
             }
         }
@@ -3555,12 +3503,21 @@ fun HistoryScreen(onClose: () -> Unit) {
                 item(key = "h_${day}_${i}_${h.ts}") {
                     Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(fmtTime(h.ts), color = Muted, fontSize = 13.sp, modifier = Modifier.width(58.dp).padding(top = 14.dp))
-                        Column(
+                        val target = all.find { it.id == h.rid }
+                        Row(
                             Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(CardBg)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .then(if (target != null) Modifier.clickable { open(Screen.Edit(target.id)) } else Modifier)
+                                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(h.title, fontSize = 16.sp, color = TextC, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(h.text, fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(h.title, fontSize = 16.sp, color = TextC, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(h.text, fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                            }
+                            if (target != null) Box(
+                                Modifier.padding(start = 8.dp).size(32.dp).clip(CircleShape).background(BlueBg),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Outlined.Edit, "Edit", tint = BlueText, modifier = Modifier.size(16.dp)) }
                         }
                     }
                 }
