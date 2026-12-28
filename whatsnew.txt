@@ -1,4 +1,2 @@
-- Gemini is gone: no Gemini button, no key. Voice notes are written down by your phone only.
-- The dock now has four evenly spaced buttons: Today, Lists, Notes and +.
-- Snooze and Undo done at the top of an alarm now look like the rest of the app.
-- History: tap the pencil on a reminder to open and edit it.
+- Play a song from your home screen: put a YouTube link in a note, open the note and tap "Add to home screen". Pick an emoji and a name.
+- Tap the icon and YouTube opens and plays it. Change the link in the note and the icon plays the new one.

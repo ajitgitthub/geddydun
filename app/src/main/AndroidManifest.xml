@@ -55,6 +55,15 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <!-- Opened by a song icon on the home screen: sends you straight to YouTube. -->
+        <activity
+            android:name=".SongActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
         <service
             android:name=".AlarmService"
             android:exported="false"

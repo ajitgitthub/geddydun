@@ -117,6 +117,7 @@ object Notes {
                     clips = VoiceClips.fromMaps(d.get("clips")),
                 )
             } ?: return@addSnapshotListener
+            SongIcons.sync(app, shared.value)
         }
     }
 
@@ -212,6 +213,7 @@ object Notes {
 
     private fun writeMine(list: List<Note>) {
         mine.value = list
+        SongIcons.sync(app, list)
         val a = JSONArray()
         list.forEach { a.put(toJson(it)) }
         val tmp = File(file.parentFile, "notes.json.tmp")
@@ -426,6 +428,7 @@ fun NoteViewScreen(id: String, onEdit: () -> Unit, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
             )
         }
+        SongIconButton(n, Modifier.padding(top = 14.dp))
         if (n.clips.isNotEmpty()) {
             Column(Modifier.padding(top = 14.dp)) {
                 n.clips.forEach { c -> ClipRow(n.id, n.shared, c, showBy = n.shared) }
